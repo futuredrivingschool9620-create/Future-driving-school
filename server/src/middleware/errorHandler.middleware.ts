@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { AppError, ValidationError } from '../utils/errors.js';
 import { env } from '../config/env.js';
+import { isTransientDatabaseError } from '../utils/dbErrors.js';
 
 export function errorHandler(
   err: Error,
@@ -12,16 +13,15 @@ export function errorHandler(
   const path = req.originalUrl || req.url;
   const method = req.method;
 
-  let statusCode = 500;
+  // A transient connection failure that survived every retry in lib/prisma.ts. It is not a
+  // bug in the request, so answer 503 with something the user can act on instead of the
+  // opaque "Internal server error" that used to hide these failures completely.
+  const isDbError = isTransientDatabaseError(err);
+
+  let statusCode = isDbError ? 503 : 500;
   if (err instanceof ValidationError || err instanceof AppError) {
     statusCode = err.statusCode;
   }
-
-  const isDbError =
-    (err as any)?.code?.startsWith?.('P') ||
-    err.message?.includes('database') ||
-    err.message?.includes('10054') ||
-    err.message?.includes('ConnectionReset');
 
   // Structured diagnostic logging for both dev and production (without logging customer PII)
   console.error(
@@ -40,6 +40,16 @@ export function errorHandler(
   if (err instanceof AppError) {
     res.status(err.statusCode).json({
       error: err.message,
+    });
+    return;
+  }
+
+  if (isDbError) {
+    res.status(503).json({
+      error:
+        env.NODE_ENV === 'development'
+          ? err.message
+          : 'The database is temporarily unavailable. Please try again in a few seconds.',
     });
     return;
   }

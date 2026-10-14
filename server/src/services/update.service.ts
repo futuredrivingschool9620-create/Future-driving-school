@@ -10,8 +10,8 @@ export interface AppUpdateMetadata {
 
 // In-memory / default version metadata (can be updated via API or env vars)
 let currentUpdateInfo: AppUpdateMetadata = {
-  latestVersion: process.env.APP_LATEST_VERSION || '1.5.3',
-  releaseDate: process.env.APP_RELEASE_DATE || '26 September 2026',
+  latestVersion: process.env.APP_LATEST_VERSION || '1.5.4',
+  releaseDate: process.env.APP_RELEASE_DATE || '14 October 2026',
   releaseNotes: [
     '🛠️ Fixed the desktop app flickering on page changes and submissions',
     '🖥️ Eliminated the white/blank screen that forced an app restart during long sessions',
