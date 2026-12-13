@@ -10,14 +10,12 @@ export interface AppUpdateMetadata {
 
 // In-memory / default version metadata (can be updated via API or env vars)
 let currentUpdateInfo: AppUpdateMetadata = {
-  latestVersion: process.env.APP_LATEST_VERSION || '1.5.4',
-  releaseDate: process.env.APP_RELEASE_DATE || '14 October 2026',
+  latestVersion: process.env.APP_LATEST_VERSION || '1.5.5',
+  releaseDate: process.env.APP_RELEASE_DATE || '13 December 2026',
   releaseNotes: [
-    '🛠️ Fixed the desktop app flickering on page changes and submissions',
-    '🖥️ Eliminated the white/blank screen that forced an app restart during long sessions',
-    '🔐 Auth sessions now stay alive through temporary server or database hiccups',
-    '📦 In-app updates are verified before they are applied, so a bad download can never blank the app',
-    '🛡️ Hardened automatic recovery with rate limiting to prevent reload loops',
+    'Fixed unexpected sign-outs while restoring or refreshing a session.',
+    'Scheduled reminders now run once at 15 days and daily from 7 days through 1 day before expiry.',
+    'Windows users should run the setup installer to update the local reminder service.',
   ],
   downloadUrl:
     process.env.APP_DOWNLOAD_URL ||

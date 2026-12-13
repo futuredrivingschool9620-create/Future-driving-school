@@ -1,7 +1,9 @@
 import urllib.request
 import json
 
-token = "EAAUurdeulKcBSWjSZC3SNPCSmaFwz8rr2XsQzb9GW3eBv6eZBMabKjHoF8w1I1PGM33lrw9ZCd6KPC4PBQilzAnCnn49ue8nXDHwIjlZC9YqCdNksOZAyGNfNNFozaDg48ZCEpoAYneWEPRyCUGccPPlHZChn6Ihsejz4EHmOGL3XMSszmA8RzaqOpTEDwGrnS1kwZDZD"
+import os
+
+token = os.environ["WHATSAPP_API_TOKEN"]
 apiUrl = "https://graph.facebook.com/v25.0"
 
 def get(url):

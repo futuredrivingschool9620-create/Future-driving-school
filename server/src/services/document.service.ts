@@ -1,3 +1,4 @@
+import { reminderDay } from '../utils/reminderSchedule.js';
 import { prisma } from '../lib/prisma.js';
 import { NotFoundError, BadRequestError } from '../utils/errors.js';
 import { AuditService } from './audit.service.js';
@@ -553,7 +554,7 @@ export class DocumentService {
       throw new BadRequestError(result.error || 'Failed to send WhatsApp message via Meta API');
     }
 
-    const today = getTodayIST();
+    const today = reminderDay();
     const reminderTypeStr = (getReminderType(daysRemaining) || 'MANUAL') as any;
     const message = `Future Driving School reminder for ${document.documentName} (${vehicleNumber})`;
     const now = new Date();
@@ -669,7 +670,7 @@ export class DocumentService {
     const vehicleNumber = document.vehicle?.vehicleNumber || document.customer?.vehicleNumber || 'Vehicle';
     const phoneNumber = phoneNumberOverride || document.customer?.phoneNumber || '';
     const daysRemaining = getDaysRemaining(document.endDate);
-    const today = getTodayIST();
+    const today = reminderDay();
     const reminderTypeStr = (getReminderType(daysRemaining) || 'MANUAL') as any;
     const message = `Future Driving School reminder for ${document.documentName} (${vehicleNumber})`;
     const now = new Date();

@@ -110,16 +110,11 @@ let accessToken: string | null = safeStorage.getItem(TOKEN_STORAGE_KEY) || safeS
 export function setAccessToken(token: string | null, rememberMe?: boolean) {
   accessToken = token;
   if (token) {
-    if (rememberMe) {
-      safeStorage.setItem(TOKEN_STORAGE_KEY, token);
-      safeSessionStorage.removeItem(TOKEN_STORAGE_KEY);
-    } else {
-      safeSessionStorage.setItem(TOKEN_STORAGE_KEY, token);
-      // If rememberMe wasn't explicitly false, keep local storage consistent
-      if (rememberMe === undefined && safeStorage.getItem(TOKEN_STORAGE_KEY)) {
-        safeStorage.setItem(TOKEN_STORAGE_KEY, token);
-      }
-    }
+    const persistent = rememberMe ?? Boolean(safeStorage.getItem(TOKEN_STORAGE_KEY));
+    const storage = persistent ? safeStorage : safeSessionStorage;
+    const other = persistent ? safeSessionStorage : safeStorage;
+    storage.setItem(TOKEN_STORAGE_KEY, token);
+    other.removeItem(TOKEN_STORAGE_KEY);
   } else {
     safeStorage.removeItem(TOKEN_STORAGE_KEY);
     safeSessionStorage.removeItem(TOKEN_STORAGE_KEY);
@@ -165,13 +160,6 @@ export function getRefreshToken(): string | null {
 // fights React Router and produced an endless '#/login' ⇄ '/' redirect loop (visible as
 // flicker on every page switch/submit, eventually leaving a blank white window).
 // Instead we clear credentials once, notify the auth layer, and let the router render login.
-
-class MissingSessionError extends Error {
-  constructor() {
-    super('No refresh token available');
-    this.name = 'MissingSessionError';
-  }
-}
 
 type SessionExpiredListener = () => void;
 
@@ -228,33 +216,47 @@ function broadcastSessionExpired(): void {
 
 // Single-flight refresh: concurrent 401s share ONE refresh request. This removes the
 // refresh-token rotation race that caused random "session dropout" mid-session.
-let refreshPromise: Promise<string> | null = null;
+let refreshPromise: Promise<AuthResponse> | null = null;
+let sessionGeneration = 0;
 
-function performTokenRefresh(): Promise<string> {
-  if (!refreshPromise) {
-    refreshPromise = (async () => {
-      const storedRefreshToken = getRefreshToken();
-      if (!storedRefreshToken) {
-        throw new MissingSessionError();
-      }
-      const { data } = await axios.post<AuthResponse>(
-        `${API_BASE}/auth/refresh`,
-        { refreshToken: storedRefreshToken },
-        { withCredentials: true }
-      );
-      if (!data?.accessToken) {
-        throw new MissingSessionError();
-      }
-      setAccessToken(data.accessToken);
-      if (data.refreshToken) {
-        setRefreshToken(data.refreshToken);
-      }
-      return data.accessToken;
-    })().finally(() => {
-      refreshPromise = null;
-    });
-  }
+function performTokenRefresh(): Promise<AuthResponse> {
+  if (refreshPromise) return refreshPromise;
+
+  const generation = sessionGeneration;
+  const initialToken = getRefreshToken();
+  const rotate = async (): Promise<AuthResponse> => {
+    if (generation !== sessionGeneration) throw new Error('Session changed');
+    const refreshToken = getRefreshToken();
+    const sharedAccess = safeStorage.getItem(TOKEN_STORAGE_KEY);
+    if (refreshToken && refreshToken !== initialToken && sharedAccess) {
+      // Another tab completed rotation while this tab waited for the lock.
+      accessToken = sharedAccess;
+      return { accessToken: sharedAccess, refreshToken };
+    }
+    const { data } = await axios.post<AuthResponse>(
+      `${API_BASE}/auth/refresh`,
+      { refreshToken },
+      { withCredentials: true }
+    );
+    if (generation !== sessionGeneration) throw new Error('Session changed');
+    if (!data?.accessToken) throw new Error('Incomplete refresh response');
+    setAccessToken(data.accessToken);
+    if (data.refreshToken) setRefreshToken(data.refreshToken);
+    return data;
+  };
+
+  const request = typeof navigator !== 'undefined' && navigator.locks && window.location.protocol !== 'file:'
+    ? navigator.locks.request('fds-session-refresh', rotate)
+    : rotate();
+  refreshPromise = request.finally(() => {
+    if (generation === sessionGeneration) refreshPromise = null;
+  });
   return refreshPromise;
+}
+
+function startSessionChange() {
+  sessionGeneration++;
+  refreshPromise = null;
 }
 
 /** True only when the server explicitly rejected our credentials. */
@@ -264,7 +266,7 @@ function isAuthRejection(err: unknown): boolean {
 }
 
 /** True for transient infrastructure problems (DB blip, 5xx, offline) — NOT a logout. */
-function isTransientFailure(err: unknown): boolean {
+export function isTransientFailure(err: unknown): boolean {
   const status = (err as { response?: { status?: number } })?.response?.status;
   return status === undefined || status === 429 || status >= 500;
 }
@@ -286,8 +288,7 @@ api.interceptors.response.use(
     const requestUrl: string = originalRequest?.url || '';
     const isAuthEndpoint =
       requestUrl.includes('/auth/login') ||
-      requestUrl.includes('/auth/refresh') ||
-      requestUrl.includes('/auth/logout');
+      requestUrl.includes('/auth/refresh');
 
     if (
       error.response?.status === 401 &&
@@ -296,14 +297,22 @@ api.interceptors.response.use(
       !isAuthEndpoint
     ) {
       originalRequest._retry = true;
+      const generation = sessionGeneration;
 
       try {
-        const newAccessToken = await performTokenRefresh();
+        const currentToken = getAccessToken();
+        const usedCurrentToken = originalRequest.headers?.Authorization === `Bearer ${currentToken}`;
+        const newAccessToken = !currentToken || usedCurrentToken || !originalRequest.headers?.Authorization
+          ? (await performTokenRefresh()).accessToken
+          : currentToken;
         originalRequest.headers = originalRequest.headers || {};
         originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
+        if (requestUrl.includes('/auth/logout')) {
+          originalRequest.data = { refreshToken: getRefreshToken() };
+        }
         return api(originalRequest);
       } catch (refreshError) {
-        if (refreshError instanceof MissingSessionError || isAuthRejection(refreshError)) {
+        if (generation === sessionGeneration && isAuthRejection(refreshError)) {
           // Credentials are genuinely invalid/expired -> end session once, cleanly.
           logDiagnostic({
             category: 'auth',
@@ -321,7 +330,7 @@ api.interceptors.response.use(
           });
         }
         originalRequest._retry = false;
-        return Promise.reject(error);
+        return Promise.reject(refreshError);
       }
     }
 
@@ -433,6 +442,7 @@ export async function cachedGet<T>(
 export const authApi = {
   login: async (username: string, password: string, rememberMe: boolean = false): Promise<AuthResponse> => {
     const { data } = await api.post<AuthResponse>('/auth/login', { username, password, rememberMe });
+    startSessionChange();
     setAccessToken(data.accessToken, rememberMe);
     if (data.refreshToken) {
       setRefreshToken(data.refreshToken, rememberMe);
@@ -442,21 +452,14 @@ export const authApi = {
     return data;
   },
 
-  refresh: async (): Promise<AuthResponse> => {
-    const storedRefreshToken = getRefreshToken();
-    const { data } = await api.post<AuthResponse>('/auth/refresh', { refreshToken: storedRefreshToken });
-    setAccessToken(data.accessToken);
-    if (data.refreshToken) {
-      setRefreshToken(data.refreshToken);
-    }
-    return data;
-  },
+  refresh: performTokenRefresh,
 
   logout: async (): Promise<void> => {
-    const storedRefreshToken = getRefreshToken();
+    startSessionChange();
     try {
-      await api.post('/auth/logout', { refreshToken: storedRefreshToken });
+      await api.post('/auth/logout', { refreshToken: getRefreshToken() });
     } catch {}
+    startSessionChange();
     setAccessToken(null);
     setRefreshToken(null);
     resetSessionExpiredLatch();
@@ -465,6 +468,7 @@ export const authApi = {
 
   changePassword: async (input: ChangePasswordInput): Promise<{ message: string }> => {
     const { data } = await api.put<{ message: string }>('/auth/change-password', input);
+    startSessionChange();
     setAccessToken(null);
     setRefreshToken(null);
     resetSessionExpiredLatch();
@@ -669,134 +673,13 @@ export const documentApi = {
     return `${API_BASE}/documents/uploaded-pdfs/${id}/download`;
   },
 
-  sendReminder: async (
-    id: string,
-    docData?: any
-  ): Promise<{ success: boolean; message: string; messageId?: string }> => {
-    // 1. Resolve document details either from passed object or via API
-    let doc = docData;
-    if (!doc?.customer?.phoneNumber) {
-      try {
-        doc = await documentApi.getById(id);
-      } catch (err) {
-        console.warn('[sendReminder] Could not pre-fetch document:', err);
-      }
-    }
-
-    const rawPhone = doc?.customer?.phoneNumber;
-    if (rawPhone) {
-      const customerName = [doc?.customer?.firstName, doc?.customer?.secondName].filter(Boolean).join(' ') || 'Customer';
-      const vehicleNumber = doc?.vehicle?.vehicleNumber || doc?.customer?.vehicleNumber || 'Vehicle';
-      const documentName = doc?.documentName || 'Document';
-      const daysRemaining = typeof doc?.daysRemaining === 'number' ? doc.daysRemaining : 0;
-      const daysStr =
-        daysRemaining === 0 ? '0 days (TODAY)'
-        : daysRemaining === 1 ? '1 day (TOMORROW)'
-        : daysRemaining > 1 ? `${daysRemaining} days`
-        : `EXPIRED (${Math.abs(daysRemaining)} days ago)`;
-
-      const formattedDate = doc?.endDate
-        ? new Date(doc.endDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
-        : '';
-
-      let cleanPhone = rawPhone.replace(/\D/g, '');
-      if (cleanPhone.length === 10) {
-        cleanPhone = '91' + cleanPhone;
-      }
-
-      const WHATSAPP_API_URL = 'https://graph.facebook.com/v25.0';
-      const WHATSAPP_PHONE_NUMBER_ID = '1337951776062823';
-      const WHATSAPP_API_TOKEN =
-        'EAAUurdeulKcBSWjSZC3SNPCSmaFwz8rr2XsQzb9GW3eBv6eZBMabKjHoF8w1I1PGM33lrw9ZCd6KPC4PBQilzAnCnn49ue8nXDHwIjlZC9YqCdNksOZAyGNfNNFozaDg48ZCEpoAYneWEPRyCUGccPPlHZChn6Ihsejz4EHmOGL3XMSszmA8RzaqOpTEDwGrnS1kwZDZD';
-      const WHATSAPP_TEMPLATE_NAME = 'future_driving_school';
-      const BANNER_URL =
-        'https://raw.githubusercontent.com/futuredrivingschool9620-create/Future-driving-school/main/client/public/whatsapp-banner.png';
-
-      try {
-        const metaRes = await fetch(`${WHATSAPP_API_URL}/${WHATSAPP_PHONE_NUMBER_ID}/messages`, {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${WHATSAPP_API_TOKEN}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            messaging_product: 'whatsapp',
-            to: cleanPhone,
-            type: 'template',
-            template: {
-              name: WHATSAPP_TEMPLATE_NAME,
-              language: { code: 'en' },
-              components: [
-                {
-                  type: 'header',
-                  parameters: [
-                    {
-                      type: 'image',
-                      image: { link: BANNER_URL },
-                    },
-                  ],
-                },
-                {
-                  type: 'body',
-                  parameters: [
-                    { type: 'text', text: customerName },
-                    { type: 'text', text: vehicleNumber },
-                    { type: 'text', text: documentName },
-                    { type: 'text', text: formattedDate },
-                    { type: 'text', text: daysStr },
-                  ],
-                },
-              ],
-            },
-          }),
-        });
-
-        if (metaRes.ok) {
-          const metaData = (await metaRes.json()) as { messages?: Array<{ id: string }> };
-          const messageId = metaData.messages?.[0]?.id;
-
-          // Attempt non-blocking DB log on supporting servers
-          try {
-            await api.post(`/documents/${id}/log-reminder`, {
-              messageId,
-              phoneNumber: rawPhone,
-            });
-          } catch {
-            // Silently ignore if running on older local server build
-          }
-
-          invalidateClientCache('/notifications');
-          invalidateClientCache('/dashboard');
-          invalidateClientCache('/documents');
-
-          return {
-            success: true,
-            message: `✅ WhatsApp reminder sent to ${customerName} (${rawPhone}) with official banner!`,
-            messageId,
-          };
-        } else {
-          const errText = await metaRes.text();
-          console.error('[sendReminder] Direct Meta WhatsApp error:', metaRes.status, errText);
-          throw new Error(`WhatsApp API error: ${metaRes.status} - ${errText}`);
-        }
-      } catch (directErr: any) {
-        console.error('[sendReminder] Direct WhatsApp send failed:', directErr);
-        // Fall back to server endpoint only if direct send errored out
-        const { data } = await api.post<{ success: boolean; message: string; messageId?: string }>(
-          `/documents/${id}/send-reminder`
-        );
-        invalidateClientCache('/notifications');
-        invalidateClientCache('/dashboard');
-        return data;
-      }
-    }
-
-    // Fallback if no phone could be found
+  sendReminder: async (id: string): Promise<{ success: boolean; message: string; messageId?: string }> => {
     const { data } = await api.post<{ success: boolean; message: string; messageId?: string }>(
       `/documents/${id}/send-reminder`
     );
     invalidateClientCache('/notifications');
     invalidateClientCache('/dashboard');
+    invalidateClientCache('/documents');
     return data;
   },
 };

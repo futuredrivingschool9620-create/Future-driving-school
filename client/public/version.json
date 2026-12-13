@@ -1,14 +1,13 @@
 {
-  "buildId": "1.5.4",
-  "buildTime": "2026-10-14T14:12:13.165Z",
-  "version": "1.5.4",
-  "latestVersion": "1.5.4",
-  "releaseDate": "14 October 2026",
+  "buildId": "1.5.5",
+  "buildTime": "2026-12-13T05:46:19.740Z",
+  "version": "1.5.5",
+  "latestVersion": "1.5.5",
+  "releaseDate": "13 December 2026",
   "releaseNotes": [
-    "🛡️ Fixed database connection recovery for Neon Postgres across remote PCs",
-    "⚡ Eliminated internal server errors caused by transient idle connection drops",
-    "🔄 Automated exponential retry on transient connection resets",
-    "🛠️ Maintained full database integrity and zero data loss"
+    "Fixed unexpected sign-outs while restoring or refreshing a session.",
+    "Scheduled reminders now run once at 15 days and daily from 7 days through 1 day before expiry.",
+    "Windows users should run the setup installer to update the local reminder service."
   ],
-  "downloadUrl": "https://github.com/futuredrivingschool9620-create/Future-driving-school/releases/download/v1.5.4/Future-Driving-School-Setup-1.5.4.exe"
+  "downloadUrl": "https://github.com/futuredrivingschool9620-create/Future-driving-school/releases/download/v1.5.5/Future-Driving-School-Setup-1.5.5.exe"
 }

@@ -397,6 +397,7 @@ declare global {
       platform: string;
       isElectron: boolean;
       appVersion?: string;
+      packagedVersion?: string;
       getAppVersion?: () => Promise<string>;
       openExternalUrl?: (url: string) => void;
       minimizeWindow?: () => void;

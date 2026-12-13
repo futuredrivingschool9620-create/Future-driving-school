@@ -75,32 +75,6 @@ export class NotificationService {
   }
 
   /**
-   * Check if a notification has already been sent/created for this exact combination.
-   * The unique constraint in DB also prevents duplicates.
-   */
-  static async isDuplicate(
-    customerId: string,
-    documentId: string,
-    reminderType: ReminderType,
-    currentExpiryDate: Date,
-    calendarDay: Date
-  ): Promise<boolean> {
-    const existing = await prisma.notification.findFirst({
-      where: {
-        customerId,
-        documentId,
-        reminderType,
-        currentExpiryDate,
-        calendarDay,
-        notificationStatus: {
-          in: ['SENT', 'DELIVERED']
-        }
-      },
-    });
-    return !!existing;
-  }
-
-  /**
    * Create a notification record or reuse an existing failed record.
    */
   static async createNotification(data: {
@@ -124,16 +98,18 @@ export class NotificationService {
           documentId: data.documentId,
           reminderType: data.reminderType,
           currentExpiryDate: data.currentExpiryDate,
-          calendarDay: data.calendarDay,
         },
       });
 
       if (existing) {
-        if (existing.notificationStatus === 'SENT' || existing.notificationStatus === 'DELIVERED') {
-          return null;
-        }
-        return await prisma.notification.update({
-          where: { id: existing.id },
+        const claim = await prisma.notification.updateMany({
+          where: {
+            id: existing.id,
+            OR: [
+              { notificationStatus: 'FAILED' },
+              { notificationStatus: 'PENDING', cancellationReason: { not: null } },
+            ],
+          },
           data: {
             notificationStatus: 'PENDING',
             deliveryStatus: 'QUEUED',
@@ -141,6 +117,7 @@ export class NotificationService {
             message: data.message,
           },
         });
+        return claim.count === 1 ? existing : null;
       }
 
       return await prisma.notification.create({

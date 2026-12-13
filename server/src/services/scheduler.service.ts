@@ -1,11 +1,11 @@
 import * as cron from 'node-cron';
 import { prisma } from '../lib/prisma.js';
 import { env } from '../config/env.js';
-import { getDaysRemaining, getReminderType, getTodayIST, formatDateIN } from '../utils/dateHelpers.js';
+import { formatDateIN } from '../utils/dateHelpers.js';
 import { NotificationService } from './notification.service.js';
 import { WhatsAppService } from './whatsapp.service.js';
 import { SmsService } from './sms.service.js';
-import type { ReminderType } from '@prisma/client';
+import { getReminderType, reminderDay, reminderDaysRemaining } from '../utils/reminderSchedule.js';
 
 export class SchedulerService {
   private static task: cron.ScheduledTask | null = null;
@@ -52,7 +52,7 @@ export class SchedulerService {
    * Run expiry check manually (also called by cron).
    */
   static async runExpiryCheck() {
-    const today = getTodayIST();
+    const today = reminderDay();
 
     // Get all active, current documents
     const documents = await prisma.document.findMany({
@@ -99,8 +99,18 @@ export class SchedulerService {
         continue;
       }
 
-      const daysRemaining = getDaysRemaining(doc.endDate);
+      const daysRemaining = reminderDaysRemaining(doc.endDate, today);
       const reminderTypeStr = getReminderType(daysRemaining);
+
+      // Auto-update vehicle status to Expired if document is expired
+      if (daysRemaining <= 0 && doc.vehicleId && doc.vehicle?.status !== 'Expired') {
+        try {
+          await prisma.vehicle.update({
+            where: { id: doc.vehicleId },
+            data: { status: 'Expired' },
+          });
+        } catch {}
+      }
 
       // Only process documents that need reminders
       if (!reminderTypeStr) {
@@ -109,30 +119,6 @@ export class SchedulerService {
 
       const customerName = `${doc.customer.firstName} ${doc.customer.secondName || ''}`.trim();
       const targetVehicleNumber = doc.vehicle?.vehicleNumber || doc.customer.vehicleNumber || 'Vehicle';
-
-      // Check for duplicate notification
-      const isDuplicate = await NotificationService.isDuplicate(
-        doc.customerId,
-        doc.id,
-        reminderTypeStr as ReminderType,
-        doc.endDate,
-        today
-      );
-
-      if (isDuplicate) {
-        skipped++;
-        continue;
-      }
-
-      // Auto-update vehicle status to Expired if document is expired
-      if (daysRemaining <= 0 && doc.vehicleId) {
-        try {
-          await prisma.vehicle.update({
-            where: { id: doc.vehicleId },
-            data: { status: 'Expired' },
-          });
-        } catch {}
-      }
 
       // Build notification message
       const message = this.buildMessage(
@@ -154,7 +140,7 @@ export class SchedulerService {
         documentType: doc.documentName,
         originalExpiryDate: doc.endDate,
         currentExpiryDate: doc.endDate,
-        reminderType: reminderTypeStr as ReminderType,
+        reminderType: reminderTypeStr,
         message,
         calendarDay: today,
       });
@@ -169,6 +155,7 @@ export class SchedulerService {
       // Try to send via WhatsApp or SMS
       try {
         let sent = false;
+        let failureReason = 'Delivery failed';
 
         if (env.WHATSAPP_ENABLED) {
           const daysStr =
@@ -191,6 +178,7 @@ export class SchedulerService {
             params,
             true
           );
+          failureReason = result.error || failureReason;
           if (result.success) {
             await NotificationService.markSent(notification.id, result.messageId);
             sent = true;
@@ -203,10 +191,16 @@ export class SchedulerService {
             doc.customer.phoneNumber,
             message
           );
+          failureReason = result.error || failureReason;
           if (result.success) {
             await NotificationService.markSent(notification.id, result.messageId);
+            sent = true;
             notificationsSent++;
           }
+        }
+
+        if (!sent && (env.WHATSAPP_ENABLED || env.SMS_ENABLED)) {
+          await NotificationService.markFailed(notification.id, failureReason);
         }
 
         // If no provider is enabled, mark as sent (logged only)

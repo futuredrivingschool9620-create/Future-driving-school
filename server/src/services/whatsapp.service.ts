@@ -24,6 +24,7 @@ export class WhatsAppService {
     try {
       const url = `${env.WHATSAPP_API_URL}/${env.WHATSAPP_PHONE_NUMBER_ID}/messages`;
 
+      const digits = phoneNumber.replace(/\D/g, '');
       const response = await fetch(url, {
         method: 'POST',
         headers: {
@@ -32,7 +33,7 @@ export class WhatsAppService {
         },
         body: JSON.stringify({
           messaging_product: 'whatsapp',
-          to: phoneNumber.replace(/[^0-9]/g, ''),
+          to: digits.length === 10 ? '91' + digits : digits,
           type: 'text',
           text: {
             preview_url: false,
@@ -92,6 +93,7 @@ export class WhatsAppService {
         parameters: params.map((p) => ({ type: 'text', text: p })),
       });
 
+      const digits = phoneNumber.replace(/\D/g, '');
       const response = await fetch(url, {
         method: 'POST',
         headers: {
@@ -100,7 +102,7 @@ export class WhatsAppService {
         },
         body: JSON.stringify({
           messaging_product: 'whatsapp',
-          to: phoneNumber.replace(/[^0-9]/g, ''),
+          to: digits.length === 10 ? '91' + digits : digits,
           type: 'template',
           template: {
             name: templateName,

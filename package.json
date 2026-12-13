@@ -1,6 +1,6 @@
 {
   "name": "future-driving-school",
-  "version": "1.5.4",
+  "version": "1.5.5",
   "description": "Future Driving School - Windows Desktop Management Application",
   "main": "electron/main.cjs",
   "private": true,
@@ -40,10 +40,6 @@
       {
         "from": "server/prisma",
         "to": "server/prisma"
-      },
-      {
-        "from": "server/.env",
-        "to": "server/.env"
       },
       {
         "from": "server/package.json",

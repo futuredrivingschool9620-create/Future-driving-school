@@ -108,9 +108,6 @@ export class AuthService {
       throw new UnauthorizedError('Account is disabled');
     }
 
-    // Delete old token (rotation)
-    await prisma.refreshToken.deleteMany({ where: { id: storedToken.id } });
-
     // Generate new token pair
     const accessToken = generateAccessToken({
       adminId: storedToken.admin.id,
@@ -121,13 +118,12 @@ export class AuthService {
     const newTokenHash = hashToken(newRefreshToken);
     const expiresAt = getRefreshTokenExpiryDate();
 
-    await prisma.refreshToken.create({
-      data: {
-        tokenHash: newTokenHash,
-        adminId: storedToken.admin.id,
-        expiresAt,
-      },
+    // Rotate in one write so a failed database operation leaves the old token valid.
+    const rotation = await prisma.refreshToken.updateMany({
+      where: { id: storedToken.id, tokenHash },
+      data: { tokenHash: newTokenHash, expiresAt },
     });
+    if (rotation.count !== 1) throw new UnauthorizedError('Invalid refresh token');
 
     return { accessToken, newRefreshToken };
   }

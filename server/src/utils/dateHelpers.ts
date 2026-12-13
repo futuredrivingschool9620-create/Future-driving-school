@@ -1,4 +1,6 @@
-import { differenceInDays, startOfDay } from 'date-fns';
+import { reminderDay, reminderDaysRemaining } from './reminderSchedule.js';
+export { getReminderType } from './reminderSchedule.js';
+import { startOfDay } from 'date-fns';
 import { toZonedTime } from 'date-fns-tz';
 import { env } from '../config/env.js';
 
@@ -30,9 +32,7 @@ export function getTodayIST(): Date {
  * Negative values indicate the document has already expired.
  */
 export function getDaysRemaining(endDate: Date): number {
-  const today = getTodayIST();
-  const expiry = startOfDay(new Date(endDate));
-  return differenceInDays(expiry, today);
+  return reminderDaysRemaining(endDate, reminderDay());
 }
 
 /**
@@ -81,27 +81,11 @@ export function needs15DayReminder(endDate: Date): boolean {
 
 /**
  * Checks if a document needs a 7-day daily reminder.
- * Returns true if days remaining is between 1 and 7 (inclusive) or 0 (expiry day).
+ * Returns true if days remaining is between 1 and 7 (inclusive).
  */
 export function needsDailyReminder(endDate: Date): boolean {
   const days = getDaysRemaining(endDate);
-  return days >= 0 && days <= 7;
-}
-
-/**
- * Gets the reminder type based on days remaining.
- */
-export function getReminderType(daysRemaining: number): string | null {
-  if (daysRemaining === 15) return 'FIFTEEN_DAY';
-  if (daysRemaining === 7) return 'SEVEN_DAY_7';
-  if (daysRemaining === 6) return 'SEVEN_DAY_6';
-  if (daysRemaining === 5) return 'SEVEN_DAY_5';
-  if (daysRemaining === 4) return 'SEVEN_DAY_4';
-  if (daysRemaining === 3) return 'SEVEN_DAY_3';
-  if (daysRemaining === 2) return 'SEVEN_DAY_2';
-  if (daysRemaining === 1) return 'SEVEN_DAY_1';
-  if (daysRemaining <= 0) return 'EXPIRY_DAY';
-  return null;
+  return days >= 1 && days <= 7;
 }
 
 /**

@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
-import { authApi, setAccessToken, setRefreshToken, onSessionExpired, invalidateClientCache } from '../lib/api';
+import { authApi, setAccessToken, setRefreshToken, onSessionExpired, invalidateClientCache, isTransientFailure } from '../lib/api';
 import type { AdminProfile } from '../types';
 
 interface AuthContextType {
@@ -42,35 +42,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let isCancelled = false;
 
+    let retryTimer: ReturnType<typeof setTimeout>;
     const initAuth = async () => {
       try {
-        // 1. Try to restore session using stored access token
-        await refreshProfile();
-      } catch {
-        try {
-          // 2. Fallback to refreshing token via cookie
-          await authApi.refresh();
-          if (isCancelled) return;
-          await refreshProfile();
-        } catch {
-          // Not authenticated
-          if (isCancelled) return;
-          setAdmin(null);
-          setAccessToken(null);
+        const profile = await authApi.getProfile();
+        if (!isCancelled) setAdmin(profile);
+      } catch (error) {
+        if (isCancelled) return;
+        if (isTransientFailure(error)) {
+          retryTimer = setTimeout(initAuth, 3000);
+          return;
         }
-      } finally {
-        if (!isCancelled) {
-          setIsLoading(false);
-        }
+        setAdmin(null);
       }
+      if (!isCancelled) setIsLoading(false);
     };
 
-    initAuth();
-
+    void initAuth();
     return () => {
       isCancelled = true;
+      clearTimeout(retryTimer);
     };
-  }, [refreshProfile]);
+  }, []);
 
   const login = async (username: string, password: string, rememberMe: boolean = false) => {
     await authApi.login(username, password, rememberMe);

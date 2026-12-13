@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('electronAPI', {
   platform: process.platform,
   isElectron: true,
+  packagedVersion: ipcRenderer.sendSync('get-packaged-version-sync'),
   appVersion: (() => {
     try {
       return ipcRenderer.sendSync('get-app-version-sync') || '1.5.3';

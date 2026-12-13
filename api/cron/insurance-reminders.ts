@@ -1,3 +1,4 @@
+import { getReminderType, reminderDay, reminderDaysRemaining } from '../../server/src/utils/reminderSchedule.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { PrismaClient } from '@prisma/client';
 
@@ -6,43 +7,13 @@ import { PrismaClient } from '@prisma/client';
  *
  * Schedule: 0 4 * * *  (4:00 AM UTC = 9:30 AM IST, daily)
  *
- * This is a SELF-CONTAINED serverless function. It does NOT import from
- * server/src/ because Vercel compiles each api/ file in isolation.
- * All dependencies (Prisma, WhatsApp fetch, date helpers) are inlined.
+ * The calendar and reminder policy is shared with the desktop scheduler.
  */
 
 // ── Prisma singleton for serverless ───────────────────────────────────────────
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient | undefined };
 const prisma = globalForPrisma.prisma ?? new PrismaClient({ log: ['error'] });
 if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma;
-
-// ── Date Helpers (inlined from server/src/utils/dateHelpers.ts) ──────────────
-
-function getTodayIST(): Date {
-  // Get current time in IST by formatting and re-parsing
-  const now = new Date();
-  const istString = now.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }); // "YYYY-MM-DD"
-  return new Date(istString + 'T00:00:00.000Z');
-}
-
-function getDaysRemaining(endDate: Date): number {
-  const today = getTodayIST();
-  const expiry = new Date(new Date(endDate).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) + 'T00:00:00.000Z');
-  return Math.round((expiry.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-}
-
-function getReminderType(daysRemaining: number): string | null {
-  if (daysRemaining === 15) return 'FIFTEEN_DAY';
-  if (daysRemaining === 7) return 'SEVEN_DAY_7';
-  if (daysRemaining === 6) return 'SEVEN_DAY_6';
-  if (daysRemaining === 5) return 'SEVEN_DAY_5';
-  if (daysRemaining === 4) return 'SEVEN_DAY_4';
-  if (daysRemaining === 3) return 'SEVEN_DAY_3';
-  if (daysRemaining === 2) return 'SEVEN_DAY_2';
-  if (daysRemaining === 1) return 'SEVEN_DAY_1';
-  if (daysRemaining <= 0) return 'EXPIRY_DAY';
-  return null;
-}
 
 function formatDateIN(date: Date): string {
   return new Date(date).toLocaleDateString('en-IN', {
@@ -271,7 +242,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   console.log(`\n🔔 [${new Date().toISOString()}] Vercel Cron: insurance-reminders starting...`);
 
   try {
-    const today = getTodayIST();
+    const today = reminderDay();
     const templateName = process.env.WHATSAPP_TEMPLATE_NAME || 'future_driving_school';
 
     // Discover WhatsApp template once before processing documents
@@ -307,6 +278,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             id:            true,
             vehicleNumber: true,
             vehicleType:   true,
+            status:        true,
             isActive:      true,
           },
         },
@@ -322,10 +294,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     for (const doc of documents) {
       if (!doc.customer || !doc.vehicle) { skipped++; continue; }
 
-      const daysRemaining   = getDaysRemaining(doc.endDate);
+      const daysRemaining   = reminderDaysRemaining(doc.endDate, today);
       const reminderTypeStr = getReminderType(daysRemaining);
 
-      // Skip documents outside a reminder window (15 or 7→0 days)
+      // 5. Auto-update vehicle status to Expired if document is expired
+      if (daysRemaining <= 0 && doc.vehicleId && doc.vehicle.status !== 'Expired') {
+        try {
+          await prisma.vehicle.update({
+            where: { id: doc.vehicleId },
+            data: { status: 'Expired' },
+          });
+        } catch {}
+      }
+
+      // Send on day 15 and days 7 through 1.
       if (!reminderTypeStr) continue;
 
       const customerName  = `${doc.customer.firstName} ${doc.customer.secondName || ''}`.trim();
@@ -337,9 +319,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         where: {
           customerId: doc.customerId,
           documentId: doc.id,
-          reminderType: reminderTypeStr as any,
+          reminderType: reminderTypeStr,
           currentExpiryDate: doc.endDate,
-          calendarDay: today,
+          // Each scheduled milestone occurs only once per expiry cycle.
         },
       });
 
@@ -347,16 +329,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         console.log(`  ⏭  Skip (already sent today): ${customerName} | ${vehicleNumber} | ${reminderTypeStr}`);
         skipped++;
         continue;
-      }
-
-      // 5. Auto-update vehicle status to Expired if document is expired
-      if (daysRemaining <= 0 && doc.vehicleId) {
-        try {
-          await prisma.vehicle.update({
-            where: { id: doc.vehicleId },
-            data: { status: 'Expired' },
-          });
-        } catch {}
       }
 
       // 6. Build plain-text message (stored in DB / SMS fallback)
@@ -372,8 +344,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       let notification;
       if (existing) {
         // Reuse the existing record (e.g. if previous attempt failed today), resetting to PENDING
-        notification = await prisma.notification.update({
-          where: { id: existing.id },
+        const claim = await prisma.notification.updateMany({
+          where: {
+            id: existing.id,
+            OR: [
+              { notificationStatus: 'FAILED' },
+              { notificationStatus: 'PENDING', cancellationReason: { not: null } },
+            ],
+          },
           data: {
             notificationStatus: 'PENDING',
             deliveryStatus:     'QUEUED',
@@ -381,6 +359,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             message,
           },
         });
+        if (claim.count === 0) { skipped++; continue; }
+        notification = existing;
       } else {
         try {
           notification = await prisma.notification.create({
@@ -394,7 +374,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
               documentType:       doc.documentName,
               originalExpiryDate: doc.endDate,
               currentExpiryDate:  doc.endDate,
-              reminderType:       reminderTypeStr as any,
+              reminderType:       reminderTypeStr,
               message,
               calendarDay:        today,
               notificationStatus: 'PENDING',
@@ -496,7 +476,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
     const summary = {
       success:                true,
-      version:                '2.1-all-expired',
+      version:                '1.5.5',
       runAt:                  new Date().toISOString(),
       elapsedSeconds:         parseFloat(elapsed),
       totalDocumentsScanned:  documents.length,
@@ -509,8 +489,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         vehicle: d.vehicle?.vehicleNumber,
         docName: d.documentName,
         endDate: d.endDate,
-        daysRemaining: getDaysRemaining(d.endDate),
-        reminderType: getReminderType(getDaysRemaining(d.endDate)),
+        daysRemaining: reminderDaysRemaining(d.endDate, today),
+        reminderType: getReminderType(reminderDaysRemaining(d.endDate, today)),
       })),
       whatsappStatus:         templateConfig.status,
       ...(templateConfig.notice && { whatsappNotice: templateConfig.notice }),

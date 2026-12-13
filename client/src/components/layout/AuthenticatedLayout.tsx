@@ -89,8 +89,8 @@ export default function AuthenticatedLayout() {
   const location = useLocation();
   const navigate = useNavigate();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const savedVersion = safeStorage.getItem('fds_client_version') || safeSessionStorage.getItem('installed_override_version');
-  const clientVersion = savedVersion || CURRENT_APP_VERSION || window.electronAPI?.appVersion || '1.3.0';
+  const clientVersion = CURRENT_APP_VERSION;
+  const needsDesktopSetup = window.electronAPI?.isElectron && !window.electronAPI.packagedVersion;
 
   // Application Update State
   const [showUpdateBanner, setShowUpdateBanner] = useState(false);
@@ -408,6 +408,20 @@ export default function AuthenticatedLayout() {
             </div>
           </div>
         </header>
+
+        {needsDesktopSetup && (
+          <div role="status" className="px-4 py-3 text-sm bg-amber-100 text-amber-950">
+            Run the Windows installer to finish updating this PC's reminder service.{' '}
+            <button
+              className="underline font-semibold"
+              onClick={() => window.electronAPI?.openExternalUrl?.(
+                'https://github.com/futuredrivingschool9620-create/Future-driving-school/releases/download/v1.5.5/Future-Driving-School-Setup-1.5.5.exe'
+              )}
+            >
+              Download v1.5.5 setup
+            </button>
+          </div>
+        )}
 
         {/* In-App Update Notification Banner */}
         {showUpdateBanner && (

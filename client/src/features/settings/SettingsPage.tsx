@@ -13,15 +13,7 @@ export default function SettingsPage() {
   const [triggerMsg, setTriggerMsg] = useState('');
 
   // App Version & Update State
-  const [clientVersion, setClientVersion] = useState<string>(() => {
-    return (
-      safeStorage.getItem('fds_client_version') ||
-      safeSessionStorage.getItem('installed_override_version') ||
-      CURRENT_APP_VERSION ||
-      window.electronAPI?.appVersion ||
-      '1.3.0'
-    );
-  });
+  const [clientVersion, setClientVersion] = useState<string>(CURRENT_APP_VERSION);
   const [versionInfo, setVersionInfo] = useState<AppVersionInfo | null>(null);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
   const [updateMsg, setUpdateMsg] = useState('');

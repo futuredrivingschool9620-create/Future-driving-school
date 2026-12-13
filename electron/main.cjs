@@ -452,6 +452,10 @@ ipcMain.handle('get-app-version', () => {
   return getCurrentAppVersion();
 });
 
+ipcMain.on('get-packaged-version-sync', (event) => {
+  event.returnValue = app.getVersion();
+});
+
 ipcMain.on('get-app-version-sync', (event) => {
   event.returnValue = getCurrentAppVersion();
 });
