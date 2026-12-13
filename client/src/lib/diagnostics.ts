@@ -1,3 +1,4 @@
+import { API_BASE } from '../config/apiBase';
 import { safeStorage } from './api';
 
 export interface DiagnosticLogEntry {
@@ -124,16 +125,7 @@ export function logDiagnostic(entry: {
     safeStorage.setItem(STORAGE_KEY, JSON.stringify(logs));
 
     // Relay to backend non-blockingly
-    const apiBase =
-      typeof window !== 'undefined' &&
-      (window.electronAPI?.isElectron ||
-        window.location.protocol === 'file:' ||
-        !window.location.origin ||
-        window.location.origin === 'null')
-        ? 'http://localhost:3001/api'
-        : (import.meta as any).env?.VITE_API_URL || 'http://localhost:3001/api';
-
-    fetch(`${apiBase}/diagnostics`, {
+    fetch(`${API_BASE}/diagnostics`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(logItem),

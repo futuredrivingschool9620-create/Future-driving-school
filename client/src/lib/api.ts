@@ -1,3 +1,4 @@
+import { API_BASE } from '../config/apiBase';
 import axios from 'axios';
 import { logDiagnostic } from './diagnostics';
 import type {
@@ -26,21 +27,6 @@ import type {
   VehicleItemInput,
   AppVersionInfo,
 } from '../types';
-
-const getApiBase = () => {
-  if (
-    typeof window !== 'undefined' &&
-    (window.electronAPI?.isElectron ||
-      window.location.protocol === 'file:' ||
-      !window.location.origin ||
-      window.location.origin === 'null')
-  ) {
-    return 'http://localhost:3001/api';
-  }
-  return import.meta.env.VITE_API_URL || 'http://localhost:3001/api';
-};
-
-const API_BASE = getApiBase();
 
 const api = axios.create({
   baseURL: API_BASE,
@@ -669,8 +655,9 @@ export const documentApi = {
     return cachedGet<PaginatedResponse<UploadedPdfRecord>>('/documents/uploaded-pdfs', { page, limit });
   },
 
-  getUploadedPdfDownloadUrl: (id: string): string => {
-    return `${API_BASE}/documents/uploaded-pdfs/${id}/download`;
+  downloadUploadedPdf: async (id: string): Promise<Blob> => {
+    const { data } = await api.get<Blob>(`/documents/uploaded-pdfs/${id}/download`, { responseType: 'blob' });
+    return data;
   },
 
   sendReminder: async (id: string): Promise<{ success: boolean; message: string; messageId?: string }> => {

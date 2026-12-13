@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useLiveRefresh } from '../../hooks/useSSE';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { renewalApi } from '../../lib/api';
 import type { RenewalHistory } from '../../types';
@@ -43,23 +44,33 @@ export default function RenewalHistoryPage() {
     estimatedRowHeight: 64,
   });
 
-  const fetchRenewals = useCallback(async () => {
+  const fetchRenewalsRequest = useRef(0);
+  const fetchRenewals = useCallback(async (background = false) => {
+    const request = ++fetchRenewalsRequest.current;
     try {
-      setIsLoading(true);
+      if (!background) setIsLoading(true);
       const res = customerId
         ? await renewalApi.getForCustomer(customerId, page, 15)
         : await renewalApi.getAll(page, 15);
 
+      if (request !== fetchRenewalsRequest.current) return;
       setRenewals(res.data);
       setTotalPages(res.pagination.totalPages);
       setTotalItems(res.pagination.total);
-      setSelectedIds(new Set());
+      if (background) {
+        const visible = new Set(res.data.map(row => row.id));
+        setSelectedIds(prev => new Set([...prev].filter(id => visible.has(id))));
+      } else {
+        setSelectedIds(new Set());
+      }
     } catch (error) {
       console.error('Failed to fetch renewals:', error);
     } finally {
-      setIsLoading(false);
+      if (request === fetchRenewalsRequest.current) setIsLoading(false);
     }
   }, [customerId, page]);
+
+  useLiveRefresh(() => fetchRenewals(true));
 
   useEffect(() => {
     fetchRenewals();

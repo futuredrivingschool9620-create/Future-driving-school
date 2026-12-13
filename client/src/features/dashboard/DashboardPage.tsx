@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { customerApi, documentApi, dashboardApi } from '../../lib/api';
 import type { Customer, FilteredDocument, DashboardFilters } from '../../types';
 import StatusBadge from '../../components/shared/StatusBadge';
-import { useSSE } from '../../hooks/useSSE';
+import { useLiveRefresh } from '../../hooks/useSSE';
 import SEO from '../../components/shared/SEO';
 
 const STATUS_OPTIONS = [
@@ -144,15 +144,14 @@ export default function DashboardPage() {
     }
   };
 
-  // Real-time updates via SSE
-  useSSE((event) => {
-    if (event.type === 'CUSTOMER_UPDATE' || event.type === 'DOCUMENT_UPDATE') {
-      console.log('Real-time event received, reloading search/filter data...');
-      if (mode === 'search' && searchQuery.trim()) {
-        customerApi.search(searchQuery.trim()).then(r => setSearchResults(r.data)).catch(console.error);
-      } else if (mode === 'filter') {
-        documentApi.filter({ ...filters, page: filterPagination.page }).then(r => setFilterResults(r.data)).catch(console.error);
-      }
+  useLiveRefresh(async () => {
+    if (mode === 'search' && searchQuery.trim()) {
+      const result = await customerApi.search(searchQuery.trim());
+      setSearchResults(result.data);
+    } else if (mode === 'filter') {
+      const result = await documentApi.filter({ ...filters, page: filterPagination.page, limit: 20 });
+      setFilterResults(result.data);
+      setFilterPagination(result.pagination);
     }
   });
 

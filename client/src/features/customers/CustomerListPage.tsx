@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useLiveRefresh } from '../../hooks/useSSE';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { customerApi } from '../../lib/api';
 import { validatePhoneNumber } from '../../lib/phoneValidation';
@@ -116,22 +117,27 @@ export default function CustomerListPage() {
     }
   }, [location.state]);
 
-  const fetchCustomers = useCallback(async () => {
+  const fetchCustomersRequest = useRef(0);
+  const fetchCustomers = useCallback(async (background = false) => {
+    const request = ++fetchCustomersRequest.current;
     try {
-      setIsLoading(true);
+      if (!background) setIsLoading(true);
       const res = searchQuery
         ? await customerApi.search(searchQuery, page)
         : await customerApi.getAll(page);
 
+      if (request !== fetchCustomersRequest.current) return;
       setCustomers(res.data);
       setTotalPages(res.pagination.totalPages);
       setTotalItems(res.pagination.total);
     } catch (error) {
       console.error('Failed to fetch customers:', error);
     } finally {
-      setIsLoading(false);
+      if (request === fetchCustomersRequest.current) setIsLoading(false);
     }
   }, [page, searchQuery]);
+
+  useLiveRefresh(() => fetchCustomers(true));
 
   useEffect(() => {
     fetchCustomers();

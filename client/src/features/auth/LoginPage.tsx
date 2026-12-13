@@ -47,7 +47,7 @@ export default function LoginPage() {
       const message =
         err && typeof err === 'object' && 'response' in err
           ? (err as { response?: { data?: { error?: string } } }).response?.data?.error || 'Login failed'
-          : 'Network error. Is the server running?';
+          : 'Could not reach the school service. Check your internet connection and try again.';
       setError(message);
     } finally {
       setIsLoading(false);

@@ -1,5 +1,6 @@
+import { API_BASE } from '../config/apiBase';
 import { useEffect, useRef } from 'react';
-import { getAccessToken } from '../lib/api';
+import { getAccessToken, invalidateClientCache } from '../lib/api';
 
 export type SSEEvent = {
   type: string;
@@ -53,15 +54,6 @@ class SSEManager {
     const token = getAccessToken();
     if (!token) return;
 
-    const API_BASE =
-      typeof window !== 'undefined' &&
-      (window.electronAPI?.isElectron ||
-        window.location.protocol === 'file:' ||
-        !window.location.origin ||
-        window.location.origin === 'null')
-        ? 'http://localhost:3001/api'
-        : import.meta.env.VITE_API_URL || 'http://localhost:3001/api';
-
     try {
       this.eventSource = new EventSource(`${API_BASE}/events?token=${token}`, {
         withCredentials: true,
@@ -70,17 +62,13 @@ class SSEManager {
       this.eventSource.onmessage = (event) => {
         try {
           const parsed: SSEEvent = JSON.parse(event.data);
-          if (parsed.type === 'connected') {
-            // Connection established
-          } else {
-            this.listeners.forEach((listener) => {
+          this.listeners.forEach((listener) => {
               try {
                 listener(parsed);
               } catch (e) {
                 console.error('[SSE] Listener error:', e);
               }
             });
-          }
         } catch {
           // Ignore malformed event silently
         }
@@ -119,26 +107,43 @@ class SSEManager {
   }
 }
 
-/**
- * Custom hook to subscribe to Server-Sent Events (SSE).
- * Uses a singleton manager so all mounted views share one active connection
- * without opening and closing connections on each page navigation.
- */
-export function useSSE(onEvent: (event: SSEEvent) => void) {
-  const onEventRef = useRef(onEvent);
+// Events reach clients on the same server instance immediately. Reconcile the visible
+// screen periodically as other instances and the scheduled job also write to the DB.
+export function useLiveRefresh(refresh: () => void | Promise<void>) {
+  const callback = useRef(refresh);
+  useEffect(() => { callback.current = refresh; }, [refresh]);
 
   useEffect(() => {
-    onEventRef.current = onEvent;
-  });
+    let active = true;
+    let running = false;
+    let pending = false;
+    const reconcile = async () => {
+      if (!active || document.hidden || !navigator.onLine) return;
+      if (running) { pending = true; return; }
+      running = true;
+      try {
+        do {
+          pending = false;
+          invalidateClientCache();
+          await callback.current();
+        } while (active && pending && !document.hidden);
+      } catch (error) {
+        console.warn('Live refresh temporarily unavailable', error);
+      } finally {
+        running = false;
+      }
+    };
 
-  useEffect(() => {
-    const manager = SSEManager.getInstance();
-    const unsubscribe = manager.subscribe((event) => {
-      onEventRef.current(event);
-    });
-
+    const unsubscribe = SSEManager.getInstance().subscribe(reconcile);
+    const timer = window.setInterval(reconcile, 15_000);
+    document.addEventListener('visibilitychange', reconcile);
+    window.addEventListener('online', reconcile);
     return () => {
+      active = false;
       unsubscribe();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', reconcile);
+      window.removeEventListener('online', reconcile);
     };
   }, []);
 }

@@ -90,7 +90,6 @@ export default function AuthenticatedLayout() {
   const navigate = useNavigate();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const clientVersion = CURRENT_APP_VERSION;
-  const needsDesktopSetup = window.electronAPI?.isElectron && !window.electronAPI.packagedVersion;
 
   // Application Update State
   const [showUpdateBanner, setShowUpdateBanner] = useState(false);
@@ -111,6 +110,9 @@ export default function AuthenticatedLayout() {
     }
     return 0;
   };
+
+  const needsDesktopSetup = window.electronAPI?.isElectron &&
+    compareVersions(window.electronAPI.packagedVersion || '0', '1.5.6') < 0;
 
   const CLOUD_MANIFEST_URL = 'https://raw.githubusercontent.com/futuredrivingschool9620-create/Future-driving-school/main/version-manifest.json';
 
@@ -411,14 +413,14 @@ export default function AuthenticatedLayout() {
 
         {needsDesktopSetup && (
           <div role="status" className="px-4 py-3 text-sm bg-amber-100 text-amber-950">
-            Run the Windows installer to finish updating this PC's reminder service.{' '}
+            Run the Windows installer to switch this PC fully to the shared service.{' '}
             <button
               className="underline font-semibold"
               onClick={() => window.electronAPI?.openExternalUrl?.(
-                'https://github.com/futuredrivingschool9620-create/Future-driving-school/releases/download/v1.5.5/Future-Driving-School-Setup-1.5.5.exe'
+                'https://github.com/futuredrivingschool9620-create/Future-driving-school/releases/download/v1.5.6/Future-Driving-School-Setup-1.5.6.exe'
               )}
             >
-              Download v1.5.5 setup
+              Download v1.5.6 setup
             </button>
           </div>
         )}

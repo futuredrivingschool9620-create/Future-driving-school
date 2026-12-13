@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useLiveRefresh } from '../../hooks/useSSE';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { documentApi, dashboardApi } from '../../lib/api';
 import type { FilteredDocument, UploadedPdfRecord } from '../../types';
@@ -62,9 +63,11 @@ export default function DocumentsPage() {
     bottomSpacerHeight: pdfBottomSpacer,
   } = useVirtualTable({ items: uploadedPdfs, estimatedRowHeight: 64 });
 
-  const fetchDocuments = useCallback(async () => {
+  const fetchDocumentsRequest = useRef(0);
+  const fetchDocuments = useCallback(async (background = false) => {
+    const request = ++fetchDocumentsRequest.current;
     try {
-      setIsLoading(true);
+      if (!background) setIsLoading(true);
       const res = await documentApi.filter({
         status: statusFilter || undefined,
         documentName: nameFilter || undefined,
@@ -72,29 +75,35 @@ export default function DocumentsPage() {
         limit: 15,
       });
 
+      if (request !== fetchDocumentsRequest.current) return;
       setDocuments(res.data);
       setTotalPages(res.pagination.totalPages);
       setTotalItems(res.pagination.total);
     } catch (error) {
       console.error('Failed to fetch documents:', error);
     } finally {
-      setIsLoading(false);
+      if (request === fetchDocumentsRequest.current) setIsLoading(false);
     }
   }, [statusFilter, nameFilter, page]);
 
-  const fetchUploadedPdfs = useCallback(async () => {
+  const fetchUploadedPdfsRequest = useRef(0);
+  const fetchUploadedPdfs = useCallback(async (background = false) => {
+    const request = ++fetchUploadedPdfsRequest.current;
     try {
-      setIsPdfsLoading(true);
+      if (!background) setIsPdfsLoading(true);
       const res = await documentApi.getUploadedPdfs(pdfPage, 15);
+      if (request !== fetchUploadedPdfsRequest.current) return;
       setUploadedPdfs(res.data);
       setTotalPdfPages(res.pagination.totalPages);
       setTotalPdfItems(res.pagination.total);
     } catch (error) {
       console.error('Failed to fetch uploaded PDFs:', error);
     } finally {
-      setIsPdfsLoading(false);
+      if (request === fetchUploadedPdfsRequest.current) setIsPdfsLoading(false);
     }
   }, [pdfPage]);
+
+  useLiveRefresh(() => activeTab === 'expiries' ? fetchDocuments(true) : fetchUploadedPdfs(true));
 
   useEffect(() => {
     if (activeTab === 'expiries') {
@@ -103,6 +112,20 @@ export default function DocumentsPage() {
       fetchUploadedPdfs();
     }
   }, [activeTab, fetchDocuments, fetchUploadedPdfs]);
+
+  const downloadPdf = async (pdf: UploadedPdfRecord) => {
+    try {
+      const blob = await documentApi.downloadUploadedPdf(pdf.id);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = pdf.fileName;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setAlertNotice({ type: 'error', message: 'Could not download this PDF. Please try again.' });
+    }
+  };
 
   const openRenewalModal = (doc: FilteredDocument) => {
     setRenewingDoc(doc);
@@ -339,7 +362,7 @@ export default function DocumentsPage() {
             </div>
             <button
               type="button"
-              onClick={fetchUploadedPdfs}
+              onClick={() => fetchUploadedPdfs()}
               className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"
             >
               <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
@@ -438,17 +461,14 @@ export default function DocumentsPage() {
                         >
                           Details
                         </button>
-                        <a
-                          href={documentApi.getUploadedPdfDownloadUrl(pdf.id)}
-                          target="_blank"
-                          rel="noopener noreferrer"
+                        <button type="button" onClick={() => downloadPdf(pdf)}
                           className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition-all inline-flex items-center gap-1"
                         >
                           <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
                             <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3" />
                           </svg>
                           Download
-                        </a>
+                        </button>
                       </td>
                     </tr>
                   ))}
@@ -783,14 +803,11 @@ export default function DocumentsPage() {
               >
                 Close
               </button>
-              <a
-                href={documentApi.getUploadedPdfDownloadUrl(selectedPdfDetail.id)}
-                target="_blank"
-                rel="noopener noreferrer"
+              <button type="button" onClick={() => downloadPdf(selectedPdfDetail)}
                 className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold shadow-sm transition-all"
               >
                 Download PDF
-              </a>
+              </button>
             </div>
           </div>
         </div>

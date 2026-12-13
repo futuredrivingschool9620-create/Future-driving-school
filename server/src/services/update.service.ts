@@ -10,12 +10,12 @@ export interface AppUpdateMetadata {
 
 // In-memory / default version metadata (can be updated via API or env vars)
 let currentUpdateInfo: AppUpdateMetadata = {
-  latestVersion: process.env.APP_LATEST_VERSION || '1.5.5',
+  latestVersion: process.env.APP_LATEST_VERSION || '1.5.6',
   releaseDate: process.env.APP_RELEASE_DATE || '13 December 2026',
   releaseNotes: [
-    'Fixed unexpected sign-outs while restoring or refreshing a session.',
-    'Scheduled reminders now run once at 15 days and daily from 7 days through 1 day before expiry.',
-    'Windows users should run the setup installer to update the local reminder service.',
+    'Windows installations connect directly to the shared school service after sign-in.',
+    'Open records refresh on changes, reconnection and periodic checks.',
+    'The hosted schedule sends one reminder 15 days before expiry and one per day from day 7 through day 1.',
   ],
   downloadUrl:
     process.env.APP_DOWNLOAD_URL ||

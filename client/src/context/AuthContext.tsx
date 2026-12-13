@@ -15,6 +15,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [admin, setAdmin] = useState<AdminProfile | null>(null);
+  const [reconnecting, setReconnecting] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
 
   const refreshProfile = useCallback(async () => {
@@ -50,6 +51,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch (error) {
         if (isCancelled) return;
         if (isTransientFailure(error)) {
+          setReconnecting(true);
           retryTimer = setTimeout(initAuth, 3000);
           return;
         }
@@ -78,6 +80,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAccessToken(null);
     }
   };
+
+  if (isLoading && reconnecting) {
+    return <div role="status" className="flex min-h-screen items-center justify-center p-6 text-center">
+      Connecting to the school service. Check your internet connection. The app will retry automatically.
+    </div>;
+  }
 
   return (
     <AuthContext.Provider

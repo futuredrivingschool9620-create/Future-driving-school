@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useLiveRefresh } from '../../hooks/useSSE';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { dashboardApi } from '../../lib/api';
 import type { RegistrationHistoryResponse } from '../../types';
 import SEO from '../../components/shared/SEO';
@@ -10,17 +11,22 @@ export default function RegistrationHistoryPage() {
   const [data, setData] = useState<RegistrationHistoryResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  const fetchHistory = useCallback(async () => {
+  const fetchHistoryRequest = useRef(0);
+  const fetchHistory = useCallback(async (background = false) => {
+    const request = ++fetchHistoryRequest.current;
     try {
-      setIsLoading(true);
+      if (!background) setIsLoading(true);
       const res = await dashboardApi.getRegistrationHistory(startDate, endDate);
+      if (request !== fetchHistoryRequest.current) return;
       setData(res);
     } catch (err) {
       console.error('Failed to fetch registration history', err);
     } finally {
-      setIsLoading(false);
+      if (request === fetchHistoryRequest.current) setIsLoading(false);
     }
   }, [startDate, endDate]);
+
+  useLiveRefresh(() => fetchHistory(true));
 
   useEffect(() => {
     fetchHistory();

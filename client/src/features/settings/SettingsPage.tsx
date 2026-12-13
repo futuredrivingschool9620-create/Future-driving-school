@@ -518,7 +518,7 @@ export default function SettingsPage() {
               </button>
 
               <a
-                href="/api/app/download-installer"
+                href={versionInfo?.downloadUrl?.startsWith('https://github.com/') ? versionInfo.downloadUrl : 'https://github.com/futuredrivingschool9620-create/Future-driving-school/releases/latest'}
                 download
                 className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-white/10 transition-all flex items-center gap-2"
               >
@@ -592,7 +592,7 @@ export default function SettingsPage() {
                 Retry Download
               </button>
               <a
-                href="/api/app/download-installer"
+                href={versionInfo?.downloadUrl?.startsWith('https://github.com/') ? versionInfo.downloadUrl : 'https://github.com/futuredrivingschool9620-create/Future-driving-school/releases/latest'}
                 download
                 className="px-4 py-2 rounded-lg text-xs font-semibold bg-white/10 hover:bg-white/15 text-white border border-white/10 transition-all"
               >
@@ -688,7 +688,7 @@ export default function SettingsPage() {
           {/* Direct Windows Installer Download Link */}
           {versionInfo?.hasUpdate && (
             <a
-              href="/api/app/download-installer"
+              href={versionInfo?.downloadUrl?.startsWith('https://github.com/') ? versionInfo.downloadUrl : 'https://github.com/futuredrivingschool9620-create/Future-driving-school/releases/latest'}
               download
               className="w-full sm:w-auto px-4 py-2.5 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-white/5 dark:hover:bg-white/10 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-white/10 transition-all flex items-center justify-center gap-2"
               title="Download Windows Setup (.exe) installer file directly"

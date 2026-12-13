@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useLiveRefresh } from '../../hooks/useSSE';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { customerApi, documentApi, vehicleApi } from '../../lib/api';
 import type { Customer, DocumentWithStatus, Vehicle } from '../../types';
@@ -93,11 +94,15 @@ export default function CustomerDetailPage() {
   const [isDeletingDocument, setIsDeletingDocument] = useState(false);
   const [deleteDocumentError, setDeleteDocumentError] = useState('');
 
-  const fetchCustomer = useCallback(async () => {
+  const fetchCustomerRequest = useRef(0);
+  const fetchCustomer = useCallback(async (background = false) => {
+    const request = ++fetchCustomerRequest.current;
     if (!id) return;
     try {
-      setIsLoading(true);
+      if (!background) setIsLoading(true);
       const data = await customerApi.getById(id);
+      if (request !== fetchCustomerRequest.current) return;
+      setError('');
       setCustomer(data);
       if (data.vehicles && data.vehicles.length > 0) {
         // Default to first vehicle or keep existing selection if valid
@@ -108,11 +113,13 @@ export default function CustomerDetailPage() {
       }
     } catch (err) {
       console.error(err);
-      setError('Failed to load customer details');
+      if (request === fetchCustomerRequest.current && !background) setError('Failed to load customer details');
     } finally {
-      setIsLoading(false);
+      if (request === fetchCustomerRequest.current) setIsLoading(false);
     }
   }, [id]);
+
+  useLiveRefresh(() => fetchCustomer(true));
 
   useEffect(() => {
     fetchCustomer();

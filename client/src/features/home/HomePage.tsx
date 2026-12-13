@@ -1,8 +1,8 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { dashboardApi, invalidateClientCache } from '../../lib/api';
+import { dashboardApi } from '../../lib/api';
 import type { DashboardStats, FilteredDocument } from '../../types';
-import { useSSE } from '../../hooks/useSSE';
+import { useLiveRefresh } from '../../hooks/useSSE';
 import StatusBadge from '../../components/shared/StatusBadge';
 import SEO from '../../components/shared/SEO';
 
@@ -60,34 +60,30 @@ export default function HomePage() {
   const [isChecking, setIsChecking] = useState(false);
   const [checkMessage, setCheckMessage] = useState('');
 
-  const loadData = useCallback(async () => {
+  const loadDataRequest = useRef(0);
+  const loadData = useCallback(async (background = false) => {
+    const request = ++loadDataRequest.current;
     try {
-      setIsLoading(true);
+      if (!background) setIsLoading(true);
       const [statsData, expiringData] = await Promise.all([
         dashboardApi.getStats(),
         dashboardApi.getExpiringDocuments(8),
       ]);
+      if (request !== loadDataRequest.current) return;
       setStats(statsData);
       setExpiringDocs(expiringData);
     } catch (error) {
       console.error('Failed to load home dashboard:', error);
     } finally {
-      setIsLoading(false);
+      if (request === loadDataRequest.current) setIsLoading(false);
     }
   }, []);
+
+  useLiveRefresh(() => loadData(true));
 
   useEffect(() => {
     loadData();
   }, [loadData]);
-
-  // Real-time updates via SSE
-  useSSE((event) => {
-    if (event.type === 'CUSTOMER_UPDATE' || event.type === 'DOCUMENT_UPDATE') {
-      console.log('Real-time event received, reloading dashboard data...');
-      invalidateClientCache();
-      loadData();
-    }
-  });
 
   const handleTriggerCheck = async () => {
     try {

@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useLiveRefresh } from '../../hooks/useSSE';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { notificationApi } from '../../lib/api';
 import type { Notification } from '../../types';
@@ -15,9 +16,11 @@ export default function NotificationsPage() {
   const [totalPages, setTotalPages] = useState(1);
   const [totalItems, setTotalItems] = useState(0);
 
-  const fetchNotifications = useCallback(async () => {
+  const fetchNotificationsRequest = useRef(0);
+  const fetchNotifications = useCallback(async (background = false) => {
+    const request = ++fetchNotificationsRequest.current;
     try {
-      setIsLoading(true);
+      if (!background) setIsLoading(true);
       const res = await notificationApi.getHistory({
         customerId: initialCustomerId || undefined,
         status: statusFilter || undefined,
@@ -25,15 +28,18 @@ export default function NotificationsPage() {
         limit: 15,
       });
 
+      if (request !== fetchNotificationsRequest.current) return;
       setNotifications(res.data);
       setTotalPages(res.pagination.totalPages);
       setTotalItems(res.pagination.total);
     } catch (error) {
       console.error('Failed to fetch notifications:', error);
     } finally {
-      setIsLoading(false);
+      if (request === fetchNotificationsRequest.current) setIsLoading(false);
     }
   }, [initialCustomerId, statusFilter, page]);
+
+  useLiveRefresh(() => fetchNotifications(true));
 
   useEffect(() => {
     fetchNotifications();

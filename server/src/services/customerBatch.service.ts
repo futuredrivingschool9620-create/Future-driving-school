@@ -1,5 +1,4 @@
 import fs from 'fs';
-import path from 'path';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { prisma } from '../lib/prisma.js';
@@ -47,13 +46,7 @@ export interface BatchConfirmResult {
 }
 
 export class CustomerBatchService {
-  private static readonly UPLOADS_DIR = path.resolve(process.cwd(), 'uploads', 'reference-pdfs');
 
-  private static ensureUploadsDir() {
-    if (!fs.existsSync(this.UPLOADS_DIR)) {
-      fs.mkdirSync(this.UPLOADS_DIR, { recursive: true });
-    }
-  }
 
   /**
    * Preview and evaluate records extracted from PDF against database rules and existing records.
@@ -317,16 +310,9 @@ export class CustomerBatchService {
     adminId: string,
     ipAddress?: string
   ): Promise<BatchConfirmResult> {
-    this.ensureUploadsDir();
-
     const { fileName, fileBase64, records } = payload;
     const cleanBase64 = fileBase64.includes('base64,') ? fileBase64.split('base64,')[1] : fileBase64;
     const fileBuffer = Buffer.from(cleanBase64, 'base64');
-
-    // Save PDF file to storage path
-    const safeName = `${Date.now()}-${fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-    const storagePath = path.join(this.UPLOADS_DIR, safeName);
-    fs.writeFileSync(storagePath, fileBuffer);
 
     // Initial DB record for UploadedPdf
     const uploadedPdf = await (prisma as any).uploadedPdf.create({
@@ -334,8 +320,8 @@ export class CustomerBatchService {
         fileName,
         fileSize: fileBuffer.length,
         mimeType: 'application/pdf',
-        storagePath,
-        fileData: cleanBase64.length < 5000000 ? cleanBase64 : null, // store base64 if < 5MB
+        storagePath: '',
+        fileData: cleanBase64,
         totalFound: records.length,
         uploadedByAdminId: adminId,
       },
@@ -530,6 +516,7 @@ export class CustomerBatchService {
         orderBy: { createdAt: 'desc' },
         skip,
         take: limit,
+        omit: { fileData: true, storagePath: true },
         include: {
           uploadedByAdmin: { select: { id: true, username: true } },
           customers: { select: { id: true, firstName: true, secondName: true, vehicleNumber: true } },

@@ -226,9 +226,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const querySecret = (req.query?.secret as string) || (req.query?.key as string);
 
   const isAuthorized =
-    !cronSecret ||
-    authHeader === `Bearer ${cronSecret}` ||
-    querySecret === cronSecret;
+    Boolean(cronSecret) && (authHeader === `Bearer ${cronSecret}` || querySecret === cronSecret);
 
   if (!isAuthorized) {
     return res.status(401).json({ error: 'Unauthorized' });
@@ -253,14 +251,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       console.warn(`⚠️ [Meta Info] ${templateConfig.notice}`);
     }
 
-    // 2. Query: All active, current documents linked to a vehicle (Insurance, Fitness, Tax, Custom docs)
+    // 2. Query: All active, current documents (Insurance, Fitness, Tax, Custom docs)
     const documents = await prisma.document.findMany({
       where: {
         isActive: true,
         isCurrent: true,
-        vehicleId: { not: null },
+        OR: [{ vehicleId: null }, { vehicle: { isActive: true } }],
         customer: { isActive: true },
-        vehicle:  { isActive: true },
       },
       include: {
         customer: {
@@ -292,13 +289,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     // 3. Loop: Evaluate each document for a reminder window
     for (const doc of documents) {
-      if (!doc.customer || !doc.vehicle) { skipped++; continue; }
+      if (!doc.customer) { skipped++; continue; }
 
       const daysRemaining   = reminderDaysRemaining(doc.endDate, today);
       const reminderTypeStr = getReminderType(daysRemaining);
 
       // 5. Auto-update vehicle status to Expired if document is expired
-      if (daysRemaining <= 0 && doc.vehicleId && doc.vehicle.status !== 'Expired') {
+      if (daysRemaining <= 0 && doc.vehicleId && doc.vehicle?.status !== 'Expired') {
         try {
           await prisma.vehicle.update({
             where: { id: doc.vehicleId },
@@ -311,7 +308,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (!reminderTypeStr) continue;
 
       const customerName  = `${doc.customer.firstName} ${doc.customer.secondName || ''}`.trim();
-      const vehicleNumber = doc.vehicle.vehicleNumber || doc.customer.vehicleNumber || 'N/A';
+      const vehicleNumber = doc.vehicle?.vehicleNumber || doc.customer.vehicleNumber || 'N/A';
       const phoneNumber   = doc.customer.phoneNumber;
 
       // 4. Duplicate guard: skip if already successfully sent today
@@ -476,7 +473,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
     const summary = {
       success:                true,
-      version:                '1.5.5',
+      version:                '1.5.6',
       runAt:                  new Date().toISOString(),
       elapsedSeconds:         parseFloat(elapsed),
       totalDocumentsScanned:  documents.length,

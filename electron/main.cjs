@@ -2,114 +2,15 @@ const { app, BrowserWindow, ipcMain, shell, Menu } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
-const http = require('http');
 
 // Hardware acceleration and Windows DWM compositing stabilization switches:
 app.commandLine.appendSwitch('high-dpi-support', '1');
 app.commandLine.appendSwitch('force-color-profile', 'srgb');
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 app.commandLine.appendSwitch('allow-file-access-from-files');
-app.commandLine.appendSwitch('disable-web-security');
 
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
 let mainWindow = null;
-let serverProcess = null;
-
-// Start Express server as child process in packaged mode
-function startServer() {
-  if (!isDev) {
-    const serverDir = path.join(process.resourcesPath, 'server');
-    const serverPath = path.join(serverDir, 'dist', 'server.js');
-    const envPath = path.join(serverDir, '.env');
-    const serverModules = path.join(serverDir, 'node_modules');
-
-    console.log('Starting packaged server at:', serverPath);
-    console.log('Working directory:', serverDir);
-
-    // Setup logging to AppData for debugging
-    const logDir = app.getPath('userData');
-    const logFile = path.join(logDir, 'server.log');
-    const logStream = fs.createWriteStream(logFile, { flags: 'a' });
-    logStream.write(`\n=== Server started at ${new Date().toISOString()} ===\n`);
-
-    serverProcess = spawn(process.execPath, [serverPath], {
-      cwd: serverDir,
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: '1',
-        NODE_ENV: 'production',
-        PORT: '3001',
-        DOTENV_CONFIG_PATH: envPath,
-        NODE_PATH: serverModules,
-      },
-      stdio: 'pipe',
-    });
-
-    serverProcess.stdout?.on('data', (data) => {
-      const msg = data.toString();
-      console.log(`[Server]: ${msg}`);
-      logStream.write(`[Server]: ${msg}\n`);
-    });
-
-    serverProcess.stderr?.on('data', (data) => {
-      const msg = data.toString();
-      console.error(`[Server Error]: ${msg}`);
-      logStream.write(`[Server Error]: ${msg}\n`);
-    });
-
-    serverProcess.on('error', (err) => {
-      console.error('[Server spawn error]:', err);
-      logStream.write(`[Server spawn error]: ${err.message}\n`);
-    });
-
-    serverProcess.on('close', (code) => {
-      console.log(`[Server] exited with code ${code}`);
-      logStream.write(`[Server] exited with code ${code}\n`);
-    });
-  }
-}
-
-function waitForServer(callback, maxAttempts = 30) {
-  let attempts = 0;
-  const check = () => {
-    attempts++;
-    http.get('http://localhost:3001/api/health', (res) => {
-      if (res.statusCode === 200) {
-        console.log(`[Server] Health check passed on attempt ${attempts}`);
-        callback();
-      } else if (attempts < maxAttempts) {
-        setTimeout(check, 500);
-      } else {
-        console.warn(`[Server] Health check timed out after ${maxAttempts} attempts`);
-        callback();
-      }
-    }).on('error', (err) => {
-      if (attempts < maxAttempts) {
-        setTimeout(check, 500);
-      } else {
-        console.warn(`[Server] Health check failed after ${maxAttempts} attempts:`, err.message);
-        callback();
-      }
-    });
-  };
-  check();
-}
-
-let appConfig = {
-  liveUrl: '',
-  fallbackToLocal: true,
-};
-
-try {
-  const configPath = path.join(__dirname, 'config.json');
-  if (fs.existsSync(configPath)) {
-    const raw = fs.readFileSync(configPath, 'utf8');
-    appConfig = { ...appConfig, ...JSON.parse(raw) };
-  }
-} catch (e) {
-  console.warn('[Electron] Could not read config.json, using defaults:', e.message);
-}
-
 function compareVersions(v1, v2) {
   if (!v1 || !v2) return 0;
   const clean = (v) => v.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
@@ -284,7 +185,7 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false,
       contextIsolation: true,
-      webSecurity: false,
+      webSecurity: true,
       backgroundThrottling: false,
     },
   });
@@ -394,18 +295,8 @@ function createWindow() {
     console.log(`[Renderer]: ${message}`);
   });
 
-  const liveUrl = process.env.LIVE_APP_URL || (appConfig.liveUrl && appConfig.liveUrl.trim() !== '' ? appConfig.liveUrl.trim() : null);
-
   if (isDev) {
     mainWindow.loadURL('http://localhost:5173');
-  } else if (liveUrl) {
-    console.log('[Electron] Connecting to live cloud application:', liveUrl);
-    mainWindow.loadURL(liveUrl).catch((err) => {
-      console.warn('[Electron] Could not load live URL, falling back to local files:', err.message);
-      if (appConfig.fallbackToLocal) {
-        loadAppContent();
-      }
-    });
   } else {
     loadAppContent();
   }
@@ -575,10 +466,7 @@ if (!gotTheLock) {
   });
 
   app.whenReady().then(() => {
-    startServer();
-    waitForServer(() => {
-      createWindow();
-    });
+    createWindow();
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
@@ -588,34 +476,6 @@ if (!gotTheLock) {
   });
 }
 
-function killServer() {
-  if (serverProcess && serverProcess.pid) {
-    try {
-      if (process.platform === 'win32') {
-        spawn('taskkill', ['/pid', serverProcess.pid.toString(), '/T', '/F']);
-      } else {
-        serverProcess.kill('SIGTERM');
-      }
-    } catch (e) {
-      console.error('Error killing server process:', e);
-    }
-    serverProcess = null;
-  }
-}
-
 app.on('window-all-closed', () => {
-  killServer();
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
+  if (process.platform !== 'darwin') app.quit();
 });
-
-app.on('before-quit', () => {
-  killServer();
-});
-
-process.on('exit', () => {
-  killServer();
-});
-
-
